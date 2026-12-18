@@ -1,0 +1,18 @@
+{
+  "name": "vicepulse",
+  "version": "0.1.0",
+  "private": true,
+  "description": "VicePulse: auto-clipping, Urdu captions and channel branding for gameplay recordings",
+  "engines": { "node": ">=20.6" },
+  "scripts": {
+    "clip": "tsx packages/media-engine/scripts/clip-cli.ts",
+    "test": "node scripts/run-tests.mjs",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "check": "npm run typecheck && npm test"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.7.0"
+  }
+}
