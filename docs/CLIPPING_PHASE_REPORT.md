@@ -2,6 +2,23 @@
 
 **Status:** core module built and tested (v2). Repo wiring (database, queue, dashboard) is still to do.
 
+## What changed in v7: run everything from the dashboard, and the doubled-audio check
+- The dashboard can now **auto-clip** a recording, let you **pick a clip by hand** (set start/end, type captions, live layout preview) and **check audio**, with a Jobs panel. Hand-picked clips come out in the same layout: header, border lines, gameplay, captions below.
+- **Doubled audio found on a real recording:** audio track 1 and 2 were byte-identical, and a copy of the sound arrived 80.8 ms later at nearly full volume in 8 of 8 stretches checked. That means the game sound was captured twice (usually capture-card audio plus Desktop Audio or "Listen to this device"). `npm run audio-check` finds this and explains the fix. It was tested on echo at two delays, clean noise, steady musical tones, silence, and identical and different tracks. The auto-clip job also warns when it finds the problem.
+- Bugs caught by the new tests: asking for 2 clips could return 3, and hand-picked clips were not flagged as hand-picked in the page.
+- Typed captions are timed by line length (an estimate). Word-accurate timing still needs a transcript (`--words` or `--transcribe`).
+- Tests: 117, including one that loads the real page and clicks through it.
+- Not tested: a real browser (the page test uses a simulated one), video playback inside the preview, Windows, Intel QuickSync, and `--transcribe`.
+
+## What changed in v6: real-footage fixes and the dashboard
+Found by running a real 100-second GTA 6 recording (calm exploration, no explosions or chases):
+- The old detector wanted a spike far above the recording's average loudness. In music-heavy gameplay nothing ever does, so it returned zero clips. It now also looks for **jumps against the seconds around it** (+6 dB over the surrounding 15 s). On that recording it found 3 moments.
+- If there are fewer than 3 clear highlights it fills up with weaker guesses labelled **low confidence** (`--min-clips 0` turns this off).
+- OBS finding: both audio tracks had identical loudness, so the mic and game sound were still mixed on both tracks. Fix in OBS: Audio Mixer -> Options -> Advanced Audio Properties, game source on Track 1 only, mic on Track 2 only.
+- **Dashboard** (`npm run dashboard`): review clips, approve/reject, and a phone **Mark moment** button. Binds to this computer only unless you pass `--lan`, then it needs the access code in the link. Writes the taps to `live-markers.json`, and `--live-markers` turns them into clips.
+- Stacked layout hook text is larger.
+- Tests: 90.
+
 ## What changed in v5: the "stacked" Reels layout (now the default)
 Matches the sketch: channel header on top, 16:9 gameplay at full width in the middle between two pink divider lines, captions in the space below.
 - Header text is `brand.title` ("GTA 6 URDU ZONE") with `@GTAURDUZONE` under it. Change both in `DEFAULT_BRAND` (`branding/types.ts`).

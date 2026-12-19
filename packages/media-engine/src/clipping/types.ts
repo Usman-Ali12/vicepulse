@@ -6,6 +6,8 @@ export interface Signal {
   timeSec: number;
   /** 0..1. How strong this signal is. */
   strength: number;
+  /** A weaker hint (below the normal threshold) added only when too few clear highlights were found. */
+  weak?: boolean;
 }
 
 export interface RmsSample {
@@ -24,6 +26,10 @@ export interface ClipCandidate {
   score: number;
   kinds: SignalKind[];
   signals: Signal[];
+  /** 'low' = a best guess from weak hints, review it before using. */
+  confidence?: 'high' | 'low';
+  /** Picked by hand in the dashboard instead of found automatically. */
+  manual?: boolean;
 }
 
 export interface DetectOptions {
@@ -45,6 +51,12 @@ export interface DetectOptions {
   minPeakDb: number;
   /** A loudness peak must be the loudest within +/- this many seconds. */
   peakNeighborhood: number;
+  /** How many dB louder than the seconds around it a moment must be to count as a jump. */
+  jumpDb: number;
+  /** Seconds on each side that make up "the seconds around it". */
+  baselineSec: number;
+  /** If fewer clear highlights are found, fill up to this many with weaker guesses (0 = never). */
+  minClips: number;
   /** If true, scene changes alone never create a clip. */
   requireStrongSignal: boolean;
   /** Max share of the shorter clip that may overlap an already chosen clip. */
@@ -63,6 +75,9 @@ export const DEFAULT_DETECT_OPTIONS: DetectOptions = {
   minSigmaDb: 2,
   minPeakDb: -45,
   peakNeighborhood: 2,
+  jumpDb: 6,
+  baselineSec: 15,
+  minClips: 0,
   requireStrongSignal: true,
   maxOverlap: 0.2,
   weights: { marker: 3, audio: 2, scene: 0.4, speech: 1 },

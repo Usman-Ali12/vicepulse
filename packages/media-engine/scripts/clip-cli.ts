@@ -9,6 +9,8 @@
  *   --track <n>       audio track with the game sound, 0 = first (default 0)
  *   --mic <n>         audio track with your mic; loud moments there count as reactions
  *   --transcript <f>  Whisper verbose_json file (or a plain array of {start,end,text}); reaction words count
+ *   --live-markers <f> the live-markers.json your phone "Mark moment" button wrote (see npm run dashboard)
+ *   --min-clips <n>   fill up to n clips with weaker guesses (labelled low confidence) if few clear highlights exist (default 3)
  *   --debug           print loudness stats and write loudness.csv next to clips.json, for tuning
  *   --z <n>           how far above normal a loud moment must be (default 2.5, lower = more clips)
  *   --horizontal      keep 16:9 instead of 9:16
@@ -32,6 +34,7 @@
 import { promises as fs } from 'node:fs';
 import * as path from 'node:path';
 import { analyzeRecording, fromWhisperSegments, renderCandidates } from '../src/clipping';
+import { FFMPEG_HELP, ffmpegProblem } from '../src/clipping/exec';
 import { chunkWords, DEFAULT_BRAND, parseWhisperJson, toSrt, transcribeRange } from '../src/branding';
 import type { WordTiming } from '../src/branding';
 
@@ -45,6 +48,11 @@ async function main() {
   const file = process.argv[2];
   if (!file || file.startsWith('--')) {
     console.error('Usage: clip-cli.ts <recording> [--out dir] [--max n] [--track n] [--mic n] [--transcript file] [--debug] [--z n] [--horizontal] [--encoder auto|h264_qsv|libx264] [--no-render]');
+    process.exit(1);
+  }
+  const problem = await ffmpegProblem();
+  if (problem) {
+    console.error(`${problem}\n\n${FFMPEG_HELP}`);
     process.exit(1);
   }
   const outDir = arg('out') ?? path.join(path.dirname(file), 'clips');
@@ -65,6 +73,8 @@ async function main() {
     audioStream: Number(arg('track') ?? 0),
     micStream: arg('mic') !== undefined ? Number(arg('mic')) : undefined,
     transcript,
+    liveMarkersFile: arg('live-markers'),
+    ...(arg('min-clips') !== undefined ? { minClips: Number(arg('min-clips')) } : {}),
     includeSeries: flag('debug'),
     ...(arg('z') !== undefined ? { audioZThreshold: Number(arg('z')) } : {}),
   });
@@ -76,7 +86,7 @@ async function main() {
   }
   console.log(`Recording length ${result.durationSec.toFixed(1)} s, ${result.signals.length} signals, ${result.candidates.length} candidate clips (${((Date.now() - t0) / 1000).toFixed(1)} s)`);
   for (const c of result.candidates) {
-    console.log(`  #${c.rank}  ${c.startSec.toFixed(1)}s - ${c.endSec.toFixed(1)}s  score ${c.score}  [${c.kinds.join(', ')}]`);
+    console.log(`  #${c.rank}  ${c.startSec.toFixed(1)}s - ${c.endSec.toFixed(1)}s  score ${c.score}  [${c.kinds.join(', ')}]${c.confidence === 'low' ? '  (low confidence, check it)' : ''}`);
   }
 
   let rendered: Awaited<ReturnType<typeof renderCandidates>> = [];

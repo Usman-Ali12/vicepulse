@@ -1,5 +1,6 @@
 export * from './types';
 export * from './markers';
+export * from './live-markers';
 export * from './probe';
 export * from './audio-peaks';
 export * from './scene-changes';
@@ -7,3 +8,4 @@ export * from './detect';
 export * from './transcript-signals';
 export * from './render';
 export * from './pipeline';
+export * from './audio-diagnose';

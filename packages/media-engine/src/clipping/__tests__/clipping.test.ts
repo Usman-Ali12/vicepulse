@@ -4,7 +4,7 @@ import { promises as fs } from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { ffmpegBin, ffprobeBin, run } from '../exec';
-import { analyzeRecording, audioPeakSignals, detectClips, fromWhisperSegments, loudnessStats, parseRms, parseSceneTimes, renderClip, saveMarkers, transcriptSignals } from '../index';
+import { analyzeRecording, audioPeakSignals, audioSignals, detectClips, localJumpSignals, fromWhisperSegments, loudnessStats, parseRms, parseSceneTimes, renderClip, saveMarkers, transcriptSignals } from '../index';
 import type { Signal } from '../types';
 
 // Loud bursts + red screen flashes at these times (seconds) in a 60 s synthetic recording.
@@ -200,5 +200,73 @@ describe('two audio tracks (game + mic)', () => {
       transcript: [{ startSec: 20, endSec: 22, text: 'oh my god no way!!' }],
     });
     assert.ok(candidates.some((c) => c.startSec <= 21 && c.endSec >= 21));
+  });
+});
+
+describe('loudness jumps against the surroundings', () => {
+  // Background that drifts up and down by about 5 dB (like music), with a +12 dB burst around second 41.
+  const drifting = Array.from({ length: 90 }, (_, i) => ({ timeSec: i + 0.5, db: -34 + 5 * Math.sin(i / 9.5) + (i >= 40 && i <= 42 ? 12 : 0) }));
+
+  it('finds a burst that the whole-recording threshold misses', () => {
+    assert.equal(audioPeakSignals(drifting).length, 0);
+    const jumps = localJumpSignals(drifting);
+    assert.ok(jumps.some((j) => Math.abs(j.timeSec - 41.5) <= 2.5), JSON.stringify(jumps));
+    assert.ok(jumps.every((j) => !j.weak));
+  });
+  it('marks weaker jumps as weak and only returns them when asked for', () => {
+    const mild = Array.from({ length: 60 }, (_, i) => ({ timeSec: i + 0.5, db: -34 + (i >= 30 && i <= 31 ? 4.5 : 0) }));
+    assert.equal(localJumpSignals(mild).length, 0);
+    const weak = localJumpSignals(mild, {}, 'audio', 3);
+    assert.ok(weak.length >= 1 && weak.every((w) => w.weak));
+  });
+  it('merges signals that are about the same moment', () => {
+    const merged = audioSignals(drifting);
+    for (let i = 1; i < merged.length; i++) assert.ok(merged[i].timeSec - merged[i - 1].timeSec > 2);
+  });
+  it('labels clips built only from weak hints as low confidence', () => {
+    const [c] = detectClips([{ kind: 'audio', timeSec: 30, strength: 0.2, weak: true }], 100);
+    assert.equal(c.confidence, 'low');
+    const [d] = detectClips([{ kind: 'audio', timeSec: 30, strength: 0.6 }], 100);
+    assert.equal(d.confidence, 'high');
+  });
+});
+
+describe('always returns something to review', () => {
+  let mild: string;
+  before(async () => {
+    mild = path.join(dir, 'mild.mp4');
+    // steady quiet noise with two gentle +5 dB swells: not loud enough for a clear highlight
+    const swell = 'between(t,20,22)+between(t,45,47)';
+    const r = await run(ffmpegBin(), [
+      '-y', '-hide_banner', '-loglevel', 'error',
+      '-f', 'lavfi', '-i', 'color=c=black:s=320x180:r=30:d=60',
+      '-f', 'lavfi', '-i', `aevalsrc='(0.03+0.017*(${swell}))*sin(2*PI*220*t)+0.005*(random(0)-0.5)':s=48000:d=60`,
+      '-c:v', 'libx264', '-preset', 'ultrafast', '-c:a', 'aac', '-shortest', mild,
+    ]);
+    assert.equal(r.code, 0, r.stderr);
+  });
+  it('gives low-confidence guesses when nothing is clearly loud', async () => {
+    const none = await analyzeRecording(mild, { minClips: 0 });
+    assert.equal(none.candidates.length, 0);
+    const some = await analyzeRecording(mild, { minClips: 2 });
+    assert.ok(some.candidates.length >= 1);
+    assert.ok(some.candidates.every((c) => c.confidence === 'low'));
+  });
+  it('defaults to filling up to three clips on recordings longer than 30 seconds', async () => {
+    const r = await analyzeRecording(mild);
+    assert.ok(r.candidates.length >= 1);
+  });
+  it('never returns more clips than asked for, even when filling up with guesses', async () => {
+    const r = await analyzeRecording(mild, { maxClips: 1, minClips: 3 });
+    assert.ok(r.candidates.length <= 1);
+  });
+  it('uses taps from the phone button', async () => {
+    const live = path.join(dir, 'live-markers.json');
+    const start = new Date(2026, 11, 18, 5, 0, 0);
+    const named = path.join(dir, '2026-12-18 05-00-00.mp4');
+    await fs.copyFile(mild, named);
+    await fs.writeFile(live, JSON.stringify([{ at: new Date(start.getTime() + 33_000).toISOString() }]));
+    const r = await analyzeRecording(named, { liveMarkersFile: live, minClips: 0 });
+    assert.ok(r.candidates.some((c) => c.kinds.includes('marker') && c.startSec <= 33 && c.endSec >= 33));
   });
 });

@@ -65,6 +65,60 @@ export function audioPeakSignals(
   return out;
 }
 
+/** Median of the samples within +/- windowSec of index i, not counting i itself. */
+function localMedian(db: number[], i: number, windowSec: number): number {
+  const w: number[] = [];
+  for (let j = Math.max(0, i - windowSec); j <= Math.min(db.length - 1, i + windowSec); j++) if (j !== i) w.push(db[j]);
+  return median(w);
+}
+
+/**
+ * Moments that are clearly louder than the seconds around them. This catches action in recordings where the
+ * overall loudness moves around a lot (music, ambience), where "far above the whole recording's average" never happens.
+ * thresholdDb below the normal jumpDb gives weaker hints, which are marked weak.
+ */
+export function localJumpSignals(
+  samples: RmsSample[],
+  partial: Partial<DetectOptions> = {},
+  kind: 'audio' | 'speech' = 'audio',
+  thresholdDb?: number,
+): Signal[] {
+  const o = { ...DEFAULT_DETECT_OPTIONS, ...partial };
+  const threshold = thresholdDb ?? o.jumpDb;
+  if (samples.length < 5) return [];
+  const db = samples.map((s) => s.db);
+  const jumps = db.map((v, i) => v - localMedian(db, i, o.baselineSec));
+  const r = o.peakNeighborhood;
+  const out: Signal[] = [];
+  for (let i = 0; i < samples.length; i++) {
+    if (db[i] < o.minPeakDb || jumps[i] < threshold) continue;
+    let isPeak = true;
+    for (let j = Math.max(0, i - r); j <= Math.min(samples.length - 1, i + r); j++) {
+      if (jumps[j] > jumps[i] || (jumps[j] === jumps[i] && j < i)) {
+        isPeak = false;
+        break;
+      }
+    }
+    if (!isPeak) continue;
+    const weak = jumps[i] < o.jumpDb;
+    out.push({ kind, timeSec: samples[i].timeSec, strength: clamp01(jumps[i] / 14) * (weak ? 0.5 : 1), ...(weak ? { weak: true } : {}) });
+  }
+  return out;
+}
+
+/** Loud spikes against the whole recording plus loud jumps against the surroundings, with near-duplicates merged. */
+export function audioSignals(samples: RmsSample[], partial: Partial<DetectOptions> = {}, kind: 'audio' | 'speech' = 'audio', thresholdDb?: number): Signal[] {
+  const all = [...audioPeakSignals(samples, partial, kind), ...localJumpSignals(samples, partial, kind, thresholdDb)].sort((a, b) => a.timeSec - b.timeSec);
+  const out: Signal[] = [];
+  for (const s of all) {
+    const last = out[out.length - 1];
+    if (last && s.timeSec - last.timeSec <= 2) {
+      if (s.strength > last.strength) out[out.length - 1] = { ...s, weak: s.weak && last.weak ? true : undefined };
+    } else out.push(s);
+  }
+  return out.map(({ weak, ...rest }) => (weak ? { ...rest, weak } : rest));
+}
+
 export function sceneSignals(times: number[]): Signal[] {
   return times.map((t) => ({ kind: 'scene' as const, timeSec: t, strength: 1 }));
 }
@@ -170,5 +224,6 @@ export function detectClips(signals: Signal[], durationSec: number, partial: Par
     score: c.score,
     kinds: [...new Set(c.signals.map((s) => s.kind))],
     signals: c.signals,
+    confidence: (c.signals.some((x) => !x.weak && x.kind !== 'scene') ? 'high' : 'low') as 'high' | 'low',
   }));
 }

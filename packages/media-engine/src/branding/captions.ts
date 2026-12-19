@@ -111,3 +111,26 @@ export function toSrt(chunks: Chunk[]): string {
   };
   return chunks.map((c, i) => `${i + 1}\n${t(c.startSec)} --> ${t(c.endSec)}\n${c.words.map((w) => w.text).join(' ')}\n`).join('\n');
 }
+
+/**
+ * Typed captions (one line per caption) spread over a clip. Each line gets time in proportion to its length.
+ * The timing is an estimate, not synced to the voice, so it suits short clips and typed text.
+ * Returns word timings in recording time, ready for renderClip({ words }).
+ */
+export function captionTextToWords(text: string, startSec: number, endSec: number): WordTiming[] {
+  const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  if (!lines.length || endSec <= startSec) return [];
+  const total = endSec - startSec;
+  const margin = total > 6 ? 0.4 : 0;
+  const from = startSec + margin;
+  const span = total - margin - (total > 6 ? 0.6 : 0);
+  const weight = lines.reduce((a, l) => a + l.length + 4, 0);
+  const segments: Array<{ start: number; end: number; text: string }> = [];
+  let t = from;
+  for (const l of lines) {
+    const d = (span * (l.length + 4)) / weight;
+    segments.push({ start: t, end: t + d, text: l });
+    t += d;
+  }
+  return wordsFromSegments(segments);
+}

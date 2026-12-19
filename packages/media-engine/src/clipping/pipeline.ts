@@ -1,6 +1,7 @@
-import { audioPeakSignals, detectClips, loudnessStats, LoudnessStats, markerSignals, sceneSignals } from './detect';
+import { audioSignals, detectClips, loudnessStats, LoudnessStats, markerSignals, sceneSignals } from './detect';
 import { rmsPerSecond } from './audio-peaks';
 import { loadMarkers } from './markers';
+import { liveMarkersForRecording } from './live-markers';
 import { probeAudioStreamCount, probeDuration } from './probe';
 import { sceneChanges } from './scene-changes';
 import { TranscriptSegment, transcriptSignals } from './transcript-signals';
@@ -14,6 +15,8 @@ export interface AnalyzeOptions extends Partial<DetectOptions> {
   /** Transcript segments (e.g. from Whisper). Reaction words become 'speech' signals. */
   transcript?: TranscriptSegment[];
   sceneThreshold?: number;
+  /** The live-markers.json the dashboard's phone button writes. Marks are matched to this recording by time. */
+  liveMarkersFile?: string;
   /** Any other signals you want to add. */
   extraSignals?: Signal[];
   /** Also return the per-second loudness, to tune thresholds. */
@@ -36,7 +39,7 @@ export interface AnalysisResult {
  * so the job stays light on a dual-core CPU.
  */
 export async function analyzeRecording(file: string, opts: AnalyzeOptions = {}): Promise<AnalysisResult> {
-  const { audioStream, micStream, transcript, sceneThreshold, extraSignals = [], includeSeries, signal, ...detectOpts } = opts;
+  const { audioStream, micStream, transcript, sceneThreshold, extraSignals = [], includeSeries, liveMarkersFile, signal, ...detectOpts } = opts;
   const warnings: string[] = [];
   const durationSec = await probeDuration(file);
   const trackCount = await probeAudioStreamCount(file);
@@ -45,15 +48,18 @@ export async function analyzeRecording(file: string, opts: AnalyzeOptions = {}):
   const audioStats: AnalysisResult['audioStats'] = {};
   const series: NonNullable<AnalysisResult['series']> = {};
 
-  const markers = await loadMarkers(file);
+  const markers = [...(await loadMarkers(file)), ...(liveMarkersFile ? await liveMarkersForRecording(liveMarkersFile, file, durationSec) : [])];
   signals.push(...markerSignals(markers.map((m) => m.timeSec)));
 
+  let gameRms: RmsSample[] | undefined;
+  let micRms: RmsSample[] | undefined;
   const gameTrack = audioStream ?? 0;
   if (gameTrack < trackCount) {
     const rms = await rmsPerSecond(file, { audioStream: gameTrack, signal });
     audioStats.game = loudnessStats(rms, detectOpts);
-    signals.push(...audioPeakSignals(rms, detectOpts, 'audio'));
+    signals.push(...audioSignals(rms, detectOpts, 'audio'));
     if (includeSeries) series.game = rms;
+    gameRms = rms;
   } else {
     warnings.push(`Audio track ${gameTrack} not found (recording has ${trackCount}). Skipped game-audio peaks.`);
   }
@@ -62,8 +68,9 @@ export async function analyzeRecording(file: string, opts: AnalyzeOptions = {}):
     if (micStream < trackCount && micStream !== gameTrack) {
       const rms = await rmsPerSecond(file, { audioStream: micStream, signal });
       audioStats.mic = loudnessStats(rms, detectOpts);
-      signals.push(...audioPeakSignals(rms, detectOpts, 'speech'));
+      signals.push(...audioSignals(rms, detectOpts, 'speech'));
       if (includeSeries) series.mic = rms;
+      micRms = rms;
     } else {
       warnings.push(`Mic track ${micStream} not usable (recording has ${trackCount} audio tracks, game track is ${gameTrack}). Skipped mic peaks.`);
     }
@@ -73,10 +80,24 @@ export async function analyzeRecording(file: string, opts: AnalyzeOptions = {}):
   if (transcript?.length) signals.push(...transcriptSignals(transcript));
   signals.push(...extraSignals);
 
+  // Too few clear highlights? Add weaker hints so there is always something to review, labelled low confidence.
+  const maxClips = detectOpts.maxClips ?? 5;
+  const minClips = Math.min(detectOpts.minClips ?? (durationSec >= 30 ? 3 : 0), maxClips);
+  let candidates = detectClips(signals, durationSec, detectOpts);
+  if (candidates.length < minClips) {
+    const relaxed: Signal[] = [
+      ...(gameRms ? audioSignals(gameRms, detectOpts, 'audio', 3) : []),
+      ...(micRms ? audioSignals(micRms, detectOpts, 'speech', 3) : []),
+    ].filter((x) => x.weak);
+    const all = [...signals, ...relaxed];
+    candidates = detectClips(all, durationSec, { ...detectOpts, maxClips });
+    signals.push(...relaxed);
+  }
+
   return {
     durationSec,
     signals,
-    candidates: detectClips(signals, durationSec, detectOpts),
+    candidates,
     audioStats,
     warnings,
     ...(includeSeries ? { series } : {}),
