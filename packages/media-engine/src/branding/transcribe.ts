@@ -10,6 +10,8 @@ export interface TranscribeOptions {
   /** 'ur' for Urdu. Leave out to let the model detect it. */
   language?: string;
   model?: string;
+  /** 'groq' has a free tier and uses whisper-large-v3-turbo. */
+  provider?: 'openai' | 'groq';
   signal?: AbortSignal;
 }
 
@@ -31,12 +33,12 @@ export async function transcribeRange(file: string, startSec: number, endSec: nu
 
     const form = new FormData();
     form.append('file', new Blob([await fs.readFile(tmp)]), 'clip.mp3');
-    form.append('model', o.model ?? 'whisper-1');
+    form.append('model', o.model ?? (o.provider === 'groq' ? 'whisper-large-v3-turbo' : 'whisper-1'));
     form.append('response_format', 'verbose_json');
     form.append('timestamp_granularities[]', 'word');
     if (o.language) form.append('language', o.language);
 
-    const res = await fetch('https://api.openai.com/v1/audio/transcriptions', {
+    const res = await fetch(o.provider === 'groq' ? 'https://api.groq.com/openai/v1/audio/transcriptions' : 'https://api.openai.com/v1/audio/transcriptions', {
       method: 'POST',
       headers: { Authorization: `Bearer ${o.apiKey}` },
       body: form,
@@ -48,4 +50,11 @@ export async function transcribeRange(file: string, startSec: number, endSec: nu
   } finally {
     await fs.rm(tmp, { force: true });
   }
+}
+
+/** The transcription key to use: Groq (free tier) if set, otherwise OpenAI (paid). */
+export function transcribeKey(): { apiKey: string; provider: 'openai' | 'groq' } | undefined {
+  if (process.env.GROQ_API_KEY) return { apiKey: process.env.GROQ_API_KEY, provider: 'groq' };
+  if (process.env.OPENAI_API_KEY) return { apiKey: process.env.OPENAI_API_KEY, provider: 'openai' };
+  return undefined;
 }

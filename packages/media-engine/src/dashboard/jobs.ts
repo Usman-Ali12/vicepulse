@@ -2,7 +2,8 @@ import { randomBytes } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import * as path from 'node:path';
 import { captionTextToWords } from '../branding/captions';
-import { transcribeRange } from '../branding/transcribe';
+import { judgeCandidates } from '../ai/judge';
+import { transcribeKey, transcribeRange } from '../branding/transcribe';
 import type { LayoutMode, WordTiming } from '../branding/types';
 import { diagnoseAudio } from '../clipping/audio-diagnose';
 import { analyzeRecording } from '../clipping/pipeline';
@@ -83,8 +84,8 @@ async function readClipsJson(dir: string): Promise<any | undefined> {
 
 async function wordsFor(file: string, c: { startSec: number; endSec: number }, s: ClipSettings, captionText?: string): Promise<WordTiming[]> {
   if (captionText?.trim()) return captionTextToWords(captionText, c.startSec, c.endSec);
-  const key = process.env.OPENAI_API_KEY;
-  if (s.autoCaptions && key) return transcribeRange(file, c.startSec, c.endSec, { apiKey: key, language: 'ur' });
+  const key = transcribeKey();
+  if (s.autoCaptions && key) return transcribeRange(file, c.startSec, c.endSec, { ...key, language: 'ur' });
   return [];
 }
 
@@ -99,16 +100,29 @@ export interface AutoOptions extends ClipSettings {
   /** Zero-based audio track that holds the mic. */
   micStream?: number;
   liveMarkersFile?: string;
+  /** Let the free AI model pick the best moments and write hooks. */
+  ai?: boolean;
+  tight?: boolean;
 }
 
 export const autoClipJob = (runner: JobRunner, abs: string, o: AutoOptions) =>
   runner.add('auto', `Auto-clip ${path.basename(abs)}`, async (update) => {
     update('Looking for highlights...', 5);
     const result = await analyzeRecording(abs, {
-      maxClips: o.maxClips ?? 5,
+      maxClips: (o.maxClips ?? 5) * (o.ai ? 2 : 1),
+      ...(o.tight ? { preRollSec: 2, postRollSec: 10 } : {}),
       micStream: o.micStream,
       liveMarkersFile: o.liveMarkersFile,
     });
+    if (o.ai && process.env.GEMINI_API_KEY) {
+      const judged = await judgeCandidates(abs, result.candidates, o.maxClips ?? 5, {
+        apiKey: process.env.GEMINI_API_KEY,
+        model: process.env.GEMINI_MODEL || undefined,
+        onProgress: (d, t) => update(`AI is watching clip ${d} of ${t}...`, 10),
+      });
+      result.candidates = judged.candidates;
+      result.warnings.push(...judged.warnings);
+    }
     for (const w of result.warnings) update(w);
     let audioNote: string[] | undefined;
     try {
@@ -126,7 +140,7 @@ export const autoClipJob = (runner: JobRunner, abs: string, o: AutoOptions) =>
       update('No highlights found. Try marking moments with your phone, or pick a clip by hand.', 100);
     }
     let words: WordTiming[] = [];
-    if (o.autoCaptions && process.env.OPENAI_API_KEY) {
+    if (o.autoCaptions && transcribeKey()) {
       for (const c of result.candidates) {
         update(`Getting captions for clip ${c.rank}...`);
         words = words.concat(await wordsFor(abs, c, o));

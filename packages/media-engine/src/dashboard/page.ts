@@ -42,7 +42,7 @@ export const DASHBOARD_SCRIPT = `
 var H={'X-VicePulse':'1','Content-Type':'application/json'};
 var POLL=window.__POLL_MS||1500;
 var S={tab:'clips',filter:'all',clips:[],recs:[],jobs:[],cfg:{canTranscribe:false,brand:{title:'',handle:''}},ed:null,opts:loadOpts(),seen:{}};
-function loadOpts(){var d={max:5,mic:false,layout:'stacked',hook:'',auto:false};try{var s=JSON.parse(localStorage.getItem('vp-opts')||'{}');for(var k in s)d[k]=s[k]}catch(e){}return d}
+function loadOpts(){var d={max:5,mic:false,layout:'stacked',hook:'',auto:false,ai:false,tight:false};try{var s=JSON.parse(localStorage.getItem('vp-opts')||'{}');for(var k in s)d[k]=s[k]}catch(e){}return d}
 function saveOpts(){try{localStorage.setItem('vp-opts',JSON.stringify(S.opts))}catch(e){}}
 function el(t,c,x){var e=document.createElement(t);if(c)e.className=c;if(x!==undefined)e.textContent=x;return e}
 function fmt(s){var m=Math.floor(s/60),r=(s%60).toFixed(1);return m+':'+(r<10?'0':'')+r}
@@ -98,7 +98,9 @@ function viewRecs(v){
   f.appendChild(labeled('Layout',sel));
   var hk=input('text',o.hook,function(x){o.hook=x;saveOpts()});hk.setAttribute('dir','auto');hk.placeholder='Leave empty to rotate the presets';
   f.appendChild(labeled('Opening line (hook)',hk));
-  if(S.cfg.canTranscribe)f.appendChild(labeled('Get captions automatically (OpenAI, costs money)',input('checkbox',o.auto,function(x){o.auto=x;saveOpts()})));
+  if(S.cfg.canAi)f.appendChild(labeled('AI picks the best clips and writes hooks (sends clips to Google)',input('checkbox',o.ai,function(x){o.ai=x;saveOpts()})));
+  f.appendChild(labeled('Start close to the action',input('checkbox',o.tight,function(x){o.tight=x;saveOpts()})));
+  if(S.cfg.canTranscribe)f.appendChild(labeled('Get captions automatically (Groq free tier, or paid OpenAI)',input('checkbox',o.auto,function(x){o.auto=x;saveOpts()})));
   panel.appendChild(f);v.appendChild(panel);
   var list=el('div','panel');list.appendChild(el('h2','','Recordings'));
   if(!S.recs.length)list.appendChild(el('p','muted','No recordings found. Put your OBS recordings (.mkv or .mp4) in the folder this dashboard watches.'));
@@ -106,7 +108,7 @@ function viewRecs(v){
     var row=el('div','rec');
     var info=el('div','recinfo');info.appendChild(el('strong','',r.name));info.appendChild(el('div','muted',r.sizeMB+' MB · '+new Date(r.modifiedMs).toLocaleString()+' · '+(r.clipCount?r.clipCount+' clips':'no clips yet')));
     row.appendChild(info);
-    var a=el('button','on','Auto-clip');a.onclick=function(){a.disabled=true;api('/api/analyze',{recording:r.id,maxClips:o.max,mic:o.mic,layout:o.layout,hook:o.hook,autoCaptions:o.auto}).then(tick).catch(showError).then(function(){a.disabled=false})};
+    var a=el('button','on','Auto-clip');a.onclick=function(){a.disabled=true;api('/api/analyze',{recording:r.id,maxClips:o.max,mic:o.mic,layout:o.layout,hook:o.hook,autoCaptions:o.auto,ai:o.ai,tight:o.tight}).then(tick).catch(showError).then(function(){a.disabled=false})};
     var m=el('button','','Pick by hand');m.onclick=function(){openEditor(r)};
     var c=el('button','','Check audio');c.onclick=function(){api('/api/audio-check',{recording:r.id}).then(tick).catch(showError)};
     row.appendChild(a);row.appendChild(m);row.appendChild(c);list.appendChild(row);

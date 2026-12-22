@@ -15,11 +15,13 @@
  *   --z <n>           how far above normal a loud moment must be (default 2.5, lower = more clips)
  *   --horizontal      keep 16:9 instead of 9:16
  *   --encoder <e>     auto | h264_qsv | libx264 (default auto)
+ *   --ai              a free Gemini model watches the candidates, picks the best and writes hooks (needs GEMINI_API_KEY)
+ *   --tight           start 2 s before the action instead of 6 s, so Shorts open faster
  *   --no-render       only print the candidates, don't cut anything
  *
  * Captions and branding (default brand is GTAURDUZONE):
  *   --words <f>       word timings JSON for captions (Whisper verbose_json with words, or segments)
- *   --transcribe      get word timings automatically per clip with the OpenAI API (needs OPENAI_API_KEY)
+ *   --transcribe      get word timings automatically per clip with Groq (GROQ_API_KEY, free tier) or OpenAI (OPENAI_API_KEY, paid)
  *   --lang <code>     language for --transcribe, default ur
  *   --hook <text>     opening line for every clip (default: rotating presets)
  *   --layout <m>      stacked (default: header on top, gameplay in the middle, captions below)
@@ -37,6 +39,9 @@ import { analyzeRecording, fromWhisperSegments, renderCandidates } from '../src/
 import { FFMPEG_HELP, ffmpegProblem } from '../src/clipping/exec';
 import { chunkWords, DEFAULT_BRAND, parseWhisperJson, toSrt, transcribeRange } from '../src/branding';
 import type { WordTiming } from '../src/branding';
+import { loadEnv } from '../src/ai/env';
+import { judgeCandidates } from '../src/ai/judge';
+import { transcribeKey } from '../src/branding/transcribe';
 
 function arg(name: string): string | undefined {
   const i = process.argv.indexOf(`--${name}`);
@@ -45,6 +50,7 @@ function arg(name: string): string | undefined {
 const flag = (name: string) => process.argv.includes(`--${name}`);
 
 async function main() {
+  loadEnv();
   const file = process.argv[2];
   if (!file || file.startsWith('--')) {
     console.error('Usage: clip-cli.ts <recording> [--out dir] [--max n] [--track n] [--mic n] [--transcript file] [--debug] [--z n] [--horizontal] [--encoder auto|h264_qsv|libx264] [--no-render]');
@@ -69,7 +75,9 @@ async function main() {
 
   console.log('Analysing...');
   const result = await analyzeRecording(file, {
-    maxClips: Number(arg('max') ?? 5),
+    // with --ai, give the judge twice as many to choose from
+    maxClips: Number(arg('max') ?? 5) * (flag('ai') ? 2 : 1),
+    ...(flag('tight') ? { preRollSec: 2, postRollSec: 10 } : {}),
     audioStream: Number(arg('track') ?? 0),
     micStream: arg('mic') !== undefined ? Number(arg('mic')) : undefined,
     transcript,
@@ -78,6 +86,18 @@ async function main() {
     includeSeries: flag('debug'),
     ...(arg('z') !== undefined ? { audioZThreshold: Number(arg('z')) } : {}),
   });
+  if (flag('ai')) {
+    const key = process.env.GEMINI_API_KEY;
+    if (!key) throw new Error('--ai needs GEMINI_API_KEY (free from aistudio.google.com) in .env');
+    const judged = await judgeCandidates(file, result.candidates, Number(arg('max') ?? 5), {
+      apiKey: key,
+      model: process.env.GEMINI_MODEL || undefined,
+      audioStream: Number(arg('track') ?? 0),
+      onProgress: (d, t) => console.log(`  AI checked ${d}/${t}`),
+    });
+    result.candidates = judged.candidates;
+    result.warnings.push(...judged.warnings);
+  }
   for (const w of result.warnings) console.warn(`  warning: ${w}`);
   if (flag('debug')) {
     for (const [name, st] of Object.entries(result.audioStats)) {
@@ -86,17 +106,17 @@ async function main() {
   }
   console.log(`Recording length ${result.durationSec.toFixed(1)} s, ${result.signals.length} signals, ${result.candidates.length} candidate clips (${((Date.now() - t0) / 1000).toFixed(1)} s)`);
   for (const c of result.candidates) {
-    console.log(`  #${c.rank}  ${c.startSec.toFixed(1)}s - ${c.endSec.toFixed(1)}s  score ${c.score}  [${c.kinds.join(', ')}]${c.confidence === 'low' ? '  (low confidence, check it)' : ''}`);
+    console.log(`  #${c.rank}  ${c.startSec.toFixed(1)}s - ${c.endSec.toFixed(1)}s  score ${c.score}  [${c.kinds.join(', ')}]${c.confidence === 'low' ? '  (low confidence, check it)' : ''}${c.ai ? `\n      AI ${c.ai.score}/10: ${c.ai.reason}\n      title: ${c.ai.title}` : ''}`);
   }
 
   let rendered: Awaited<ReturnType<typeof renderCandidates>> = [];
   if (!flag('no-render') && result.candidates.length) {
     if (flag('transcribe')) {
-      const apiKey = process.env.OPENAI_API_KEY;
-      if (!apiKey) throw new Error('--transcribe needs the OPENAI_API_KEY environment variable');
+      const key = transcribeKey();
+      if (!key) throw new Error('--transcribe needs GROQ_API_KEY (free tier) or OPENAI_API_KEY in .env');
       for (const c of result.candidates) {
         console.log(`  transcribing clip #${c.rank}...`);
-        words.push(...(await transcribeRange(file, c.startSec, c.endSec, { apiKey, language: arg('lang') ?? 'ur' })));
+        words.push(...(await transcribeRange(file, c.startSec, c.endSec, { ...key, language: arg('lang') ?? 'ur' })));
       }
     }
     const brand = flag('no-brand')

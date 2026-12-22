@@ -147,7 +147,7 @@ export async function renderClip(input: string, clip: ClipCandidate, o: RenderOp
 
   const p = plan(o);
   const brand = o.brand === false ? undefined : o.brand ?? DEFAULT_BRAND;
-  const hook = o.hook ?? HOOK_PRESETS[(clip.rank - 1) % HOOK_PRESETS.length];
+  const hook = o.hook || clip.ai?.hook || HOOK_PRESETS[(clip.rank - 1) % HOOK_PRESETS.length];
 
   let work: Awaited<ReturnType<typeof prepareWorkDir>> | undefined;
   if (brand) {

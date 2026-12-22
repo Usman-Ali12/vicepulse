@@ -30,6 +30,8 @@ export interface ClipCandidate {
   confidence?: 'high' | 'low';
   /** Picked by hand in the dashboard instead of found automatically. */
   manual?: boolean;
+  /** Opinion of the optional AI check: its score, suggested hook and title. */
+  ai?: { score: number; hook: string; title: string; reason: string };
 }
 
 export interface DetectOptions {

@@ -7,7 +7,10 @@
  * Shows every clips.json found below --root (run `npm run clip -- ... --out` into a folder under it).
  * Saves your approve/reject choices next to each clips.json, and your phone taps in <root>/live-markers.json.
  */
+import { loadEnv } from '../src/ai/env';
 import { startDashboard } from '../src/dashboard';
+
+loadEnv();
 
 function arg(name: string): string | undefined {
   const i = process.argv.indexOf(`--${name}`);

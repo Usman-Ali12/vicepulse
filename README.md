@@ -18,6 +18,13 @@ Useful options: `--live-markers file`, `--min-clips 3`, `--no-render` (only list
 `--hook "text"`, `--layout stacked|blur-fit|fill`, `--urdu-font naskh|nastaliq`, `--no-brand`, `--max 5`.
 All options are listed at the top of `packages/media-engine/scripts/clip-cli.ts`.
 
+## AI picking and free captions (optional)
+Copy `.env.example` to `.env`, add a free `GEMINI_API_KEY` (aistudio.google.com) and `GROQ_API_KEY` (console.groq.com), then:
+```
+npm run clip -- "D:/Vicepulse/rec.mkv" --mic 1 --ai --tight --transcribe
+```
+The same options appear as tick boxes in the dashboard. Free tiers have request limits, and Google may use free-tier uploads to improve its products. If the AI call fails you get the normal clips.
+
 ## The dashboard (do everything from one page)
 ```
 npm run dashboard -- --root "D:/Vicepulse/recordings"

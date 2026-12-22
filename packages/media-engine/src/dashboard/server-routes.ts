@@ -1,5 +1,6 @@
 import { promises as fs } from 'node:fs';
 import * as path from 'node:path';
+import { transcribeKey } from '../branding/transcribe';
 import type { LayoutMode } from '../branding/types';
 import { DEFAULT_BRAND } from '../branding/types';
 import type { Encoder } from '../clipping/render';
@@ -60,7 +61,7 @@ export async function handleAction(ctx: RouteContext, route: string, body: any):
     } catch {
       /* no phone marks yet */
     }
-    return { job: autoClipJob(jobs, abs, { ...settings(body, ctx.encoder), maxClips: max, micStream: body.mic ? 1 : undefined, liveMarkersFile }) };
+    return { job: autoClipJob(jobs, abs, { ...settings(body, ctx.encoder), maxClips: max, micStream: body.mic ? 1 : undefined, ai: !!body.ai, tight: !!body.tight, liveMarkersFile }) };
   }
   if (route === 'manual') {
     const { abs } = await recordingFrom(root, body.recording);
@@ -83,7 +84,7 @@ export async function configInfo(ctx: RouteContext) {
   } catch {
     /* none */
   }
-  return { canTranscribe: !!process.env.OPENAI_API_KEY, brand: { title: DEFAULT_BRAND.title, handle: DEFAULT_BRAND.handle }, hasLiveMarkers };
+  return { canTranscribe: !!transcribeKey(), canAi: !!process.env.GEMINI_API_KEY, brand: { title: DEFAULT_BRAND.title, handle: DEFAULT_BRAND.handle }, hasLiveMarkers };
 }
 
 export { listRecordings };
